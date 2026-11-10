@@ -23,26 +23,35 @@ are bound by hand via P/Invoke.
 ## Highlights
 
 - **GPU integration via transform feedback.** Each frame the update program reads
-  particle positions from one buffer, performs a classic 4th-order Runge–Kutta
-  step of the selected ODE inside a vertex shader, and writes the new state into a
-  second buffer. The two buffers ping-pong; the CPU never touches the positions
-  after seeding. This keeps ~1M particles animating at vsync with the integrator
-  running on the GPU.
-- **RK4 in GLSL.** The right-hand sides of all eight systems live in a single
-  `deriv()` switch in the shader. Particles that diverge or hit `NaN` are
-  respawned near the system's centre using an in-shader hash, so the cloud stays
-  alive indefinitely.
+  particle states from one buffer, performs a classic 4th-order Runge–Kutta step
+  of the selected ODE inside a vertex shader, and writes the new state into a
+  second buffer. The two buffers ping-pong; the CPU never touches the particles —
+  even the initial cloud is scattered on the GPU by the same program. This keeps
+  ~1M particles animating at vsync with the integrator running on the GPU.
+- **One specialised program per attractor.** Each system's right-hand side is a
+  short GLSL snippet stored next to its parameters in `Attractors.All`; at start-up
+  it is spliced into the RK4 template and compiled into its own program, with the
+  step size, escape radius and seed cloud baked in as constants. No runtime
+  `switch`, no index that has to match a shader branch.
+- **Self-healing cloud.** Particles that leave the escape radius, overflow to
+  infinity or hit `NaN` are respawned near the system's centre using an in-shader
+  PCG hash, so the cloud stays alive indefinitely.
 - **Raw WGL bootstrap.** A throwaway legacy context is created only to reach
   `wglCreateContextAttribsARB`, which then produces a 3.3 Core profile context.
   Modern entry points are resolved through `wglGetProcAddress` with a fallback to
-  `GetProcAddress` on `opengl32.dll`.
-- **Hand-rolled math.** Column-major 4×4 matrices, `LookAt`/`Perspective` and an
-  orbit camera, no third-party linear algebra.
+  `GetProcAddress` on `opengl32.dll` and called through C# function pointers
+  (`delegate* unmanaged`) — no delegates, no runtime marshalling.
+- **AOT-ready interop.** All Win32/WGL calls are source-generated `LibraryImport`s
+  with blittable structs, and the window procedure is an `[UnmanagedCallersOnly]`
+  function pointer, so the app also publishes as a single native executable.
 - **HDR rendering with ACES tone mapping.** Particles accumulate additively into
   an `RGBA16F` framebuffer; a full-screen pass then applies exposure, ACES filmic
   tone mapping and gamma. This is what keeps a million overlapping additive points
   from collapsing into a flat white blob — dense cores stay bright but keep their
   colour and structure. Exposure is adjustable live.
+- **High-DPI aware.** Per-monitor DPI awareness (v2): the window opens at the same
+  logical size on any display, follows monitor changes, and point sprites scale
+  with the DPI.
 - **Velocity-mapped palette** with additive (`GL_ONE, GL_ONE`) blending for a
   glowing, volumetric look.
 
@@ -50,18 +59,20 @@ are bound by hand via P/Invoke.
 
 | File | Responsibility |
 |------|----------------|
-| `Program.cs`   | Window, WGL context bootstrap, main loop, input, orbit camera |
-| `Win32.cs`     | Win32 / GDI / WGL P/Invoke declarations and structs |
-| `Gl.cs`        | OpenGL 3.3 Core loader and managed wrappers; shader/program build |
-| `Renderer.cs`  | Double-buffered particle system, transform-feedback step, HDR target, tone-map pass |
-| `Shaders.cs`   | GLSL: RK4 update shader and the point-sprite render shaders |
-| `Attractors.cs`| Per-system metadata (dt, escape radius, seed cloud, camera framing) |
-| `Mat.cs`       | `Vec3` and column-major matrix helpers |
+| `Program.cs`        | Entry point: builds the window, context and renderers; reports fatal errors |
+| `Visualizer.cs`     | Main loop, attractor selection, keyboard and camera control |
+| `MainWindow.cs`     | Win32 window: message pump, mouse capture, wheel, DPI, minimise |
+| `WglContext.cs`     | Pixel format and the OpenGL 3.3 Core context |
+| `Gl.cs`             | OpenGL loader (function pointers) and shader/program building |
+| `Win32.cs`          | Win32 / GDI / WGL `LibraryImport` declarations and structs |
+| `ParticleSystem.cs` | Ping-pong particle buffers, per-attractor update programs, transform-feedback step and GPU seeding |
+| `Renderer.cs`       | Point-sprite pass into the HDR target and the tone-map pass |
+| `Shaders.cs`        | GLSL: the RK4 update template and the render / tone-map shaders |
+| `Attractors.cs`     | The systems: equations (GLSL) and host-side parameters |
+| `OrbitCamera.cs`    | Orbit camera; OpenGL-style projection on top of `System.Numerics` |
 
-The ODEs themselves are defined in `Shaders.UpdateVs`; `Attractors.All` carries
-only the host-side parameters and must stay index-aligned with the shader's
-`switch`. Adding a new attractor is two edits: a branch in `deriv()` and a row in
-the table.
+Adding a new attractor is a single row in `Attractors.All`: its equations as a GLSL
+snippet plus step size, escape radius, seed cloud and camera framing.
 
 ## Controls
 
@@ -79,21 +90,27 @@ the table.
 
 ## Build & run
 
-Requires the .NET SDK (8.0+) and a Windows GPU/driver exposing OpenGL 3.3 Core.
+Requires the .NET 10 SDK and a Windows GPU/driver exposing OpenGL 3.3 Core.
 
 ```
 dotnet run -c Release
 ```
 
-or open `StrangeAttractors.sln` in Visual Studio 2022 and run (x64).
+or open `StrangeAttractors.slnx` in Visual Studio 2026 and run (x64).
+
+Native AOT build (single self-contained executable; needs the C++ build tools):
+
+```
+dotnet publish -c Release -r win-x64 -p:PublishAot=true
+```
 
 ## Notes on numerics
 
 Each system uses a fixed RK4 step sized to its dynamics (`Attractor.Dt`), with two
 sub-steps per frame for smoothness. Parameters are the canonical literature values.
-Seeding is a random box around each system's centre; for dissipative chaotic flows
-nearly every trajectory is drawn onto the strange attractor within a fraction of a
-second, which is what fills out the characteristic shapes.
+Seeding is a uniform random box around each system's centre; for dissipative
+chaotic flows nearly every trajectory is drawn onto the strange attractor within a
+fraction of a second, which is what fills out the characteristic shapes.
 
 ## License
 

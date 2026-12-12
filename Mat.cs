@@ -2,8 +2,8 @@ using System;
 
 namespace StrangeAttractors
 {
-    // Минимальная векторно-матричная математика.
-    // Матрицы хранятся как float[16] в column-major (как ждёт OpenGL).
+    // Vector and matrix operations.
+    // Matrices use OpenGL column-major storage in a 16-element array.
     internal struct Vec3
     {
         public float X, Y, Z;
@@ -31,7 +31,7 @@ namespace StrangeAttractors
 
     internal static class Mat
     {
-        // Произведение двух column-major матриц: r = a * b.
+        // Column-major matrix product r = a * b.
         public static float[] Mul(float[] a, float[] b)
         {
             float[] r = new float[16];
@@ -46,7 +46,7 @@ namespace StrangeAttractors
             return r;
         }
 
-        // Перспективная проекция (правосторонняя, как gluPerspective).
+        // Right-handed perspective projection, as in gluPerspective.
         public static float[] Perspective(float fovYrad, float aspect, float near, float far)
         {
             float f = 1f / (float)Math.Tan(fovYrad * 0.5f);
@@ -59,7 +59,7 @@ namespace StrangeAttractors
             return m;
         }
 
-        // Камера, смотрящая из eye в target.
+        // View from eye toward target.
         public static float[] LookAt(Vec3 eye, Vec3 target, Vec3 up)
         {
             Vec3 f = (target - eye).Normalized();

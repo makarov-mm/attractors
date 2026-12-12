@@ -1,12 +1,11 @@
 using StrangeAttractors;
 
-// Примерно миллион частиц (2^20), интегрируемых на GPU.
+// Integrate roughly one million particles (2^20) on the GPU.
 const int ParticleCount = 1 << 20;
 
 try
 {
-    // using-объявления освобождают ресурсы в обратном порядке, в том числе
-    // если упал конструктор одного из следующих объектов.
+    // Dispose resources in reverse order, including when a later constructor throws.
     using var window = new MainWindow("Strange Attractors", 1280, 800);
     using var context = new WglContext(window.Handle);
     Gl.SwapInterval(1);   // vsync
@@ -17,7 +16,7 @@ try
 }
 catch (Exception e)
 {
-    // WinExe без консоли: без окна с ошибкой приложение просто исчезло бы.
+    // Show failures in a dialog because this executable has no console.
     Win32.MessageBox(0, e.Message, "Strange Attractors", Win32.MB_ICONERROR);
     return 1;
 }

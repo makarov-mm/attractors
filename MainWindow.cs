@@ -4,18 +4,18 @@ using System.Runtime.InteropServices;
 
 namespace StrangeAttractors;
 
-// Окно Win32 без WinForms: регистрация класса, создание, очередь сообщений,
-// мышь (с захватом), колесо, клавиатура, DPI и сворачивание.
+// Native Win32 window and message pump, including mouse capture,
+// keyboard input, DPI changes and minimization.
 internal sealed unsafe class MainWindow : IDisposable
 {
     private const string ClassName = "StrangeAttractorsWindow";
     private const uint WM_QUIT = 0x0012;
 
-    // WndProc статический (указатель на функцию), а окно у приложения одно.
+    // The static WndProc dispatches callbacks to the single application window.
     private static MainWindow? s_current;
 
     private readonly nint _instance;
-    private ExceptionDispatchInfo? _pendingError;   // исключение из WndProc
+    private ExceptionDispatchInfo? _pendingError;   // Exception captured by WndProc
     private int _lastX, _lastY;
 
     public MainWindow(string title, int width, int height)
@@ -35,11 +35,11 @@ internal sealed unsafe class MainWindow : IDisposable
                 lpszClassName = className,
             };
             if (Win32.RegisterClassEx(wc) == 0)
-                throw new InvalidOperationException("RegisterClassEx не удался.");
+                throw new InvalidOperationException("RegisterClassEx failed.");
         }
 
-        // Клиентская область width x height в логических пикселях:
-        // приложение DPI-aware (Per-Monitor V2, см. app.manifest).
+        // The requested client size is in logical pixels. The manifest enables
+        // per-monitor V2 DPI awareness.
         uint dpi = Win32.GetDpiForSystem();
         var rect = new Win32.RECT { Right = ScaleByDpi(width, dpi), Bottom = ScaleByDpi(height, dpi) };
         Win32.AdjustWindowRectExForDpi(ref rect, Win32.WS_OVERLAPPEDWINDOW, false, 0, dpi);
@@ -49,7 +49,7 @@ internal sealed unsafe class MainWindow : IDisposable
         if (Handle == 0)
         {
             Win32.UnregisterClass(ClassName, _instance);
-            throw new InvalidOperationException("CreateWindowEx не удался.");
+            throw new InvalidOperationException("CreateWindowEx failed.");
         }
         PixelScale = (float)Win32.GetDpiForWindow(Handle) / Win32.USER_DEFAULT_DPI;
     }
@@ -64,14 +64,14 @@ internal sealed unsafe class MainWindow : IDisposable
 
     public string Title { set => Win32.SetWindowText(Handle, value); }
 
-    public event Action<int, bool>? KeyDown;    // виртуальный код, автоповтор
-    public event Action<int, int>? MouseDrag;   // сдвиг в пикселях при зажатой левой кнопке
-    public event Action<int>? MouseWheel;       // 120 = одна «зарубка» колеса
+    public event Action<int, bool>? KeyDown;    // Virtual key code and repeat flag
+    public event Action<int, int>? MouseDrag;   // Pixel delta while the left button is down
+    public event Action<int>? MouseWheel;       // 120 units per wheel detent
 
     public void Close() => IsOpen = false;
 
-    // Обрабатывает накопившиеся сообщения. Исключение из обработчика
-    // перебрасывается здесь, в обычном управляемом коде.
+    // Drain queued messages and rethrow callback exceptions
+    // after returning to managed code.
     public void PumpMessages()
     {
         while (Win32.PeekMessage(out var msg, 0, 0, 0, Win32.PM_REMOVE))
@@ -86,7 +86,7 @@ internal sealed unsafe class MainWindow : IDisposable
         error?.Throw();
     }
 
-    // Спит до следующего сообщения (когда рисовать нечего).
+    // Wait for the next message while rendering is idle.
     public static void WaitForMessage() => Win32.WaitMessage();
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
@@ -96,8 +96,8 @@ internal sealed unsafe class MainWindow : IDisposable
         if (window == null)
             return Win32.DefWindowProc(hwnd, msg, wParam, lParam);
 
-        // Исключение не может пересечь границу неуправляемого вызова:
-        // запоминаем его и перебрасываем в PumpMessages.
+        // Exceptions cannot cross the native callback boundary.
+        // Capture the exception here and rethrow it in PumpMessages.
         try
         {
             if (window.ProcessMessage(hwnd, msg, wParam, lParam) is { } result)
@@ -112,13 +112,13 @@ internal sealed unsafe class MainWindow : IDisposable
         return Win32.DefWindowProc(hwnd, msg, wParam, lParam);
     }
 
-    // null — сообщение не обработано, отдать DefWindowProc.
+    // Return null to let DefWindowProc handle the message.
     private nint? ProcessMessage(nint hwnd, uint msg, nint wParam, nint lParam)
     {
         switch (msg)
         {
             case Win32.WM_CLOSE:
-                IsOpen = false;   // окно уничтожит Dispose после выхода из цикла
+                IsOpen = false;   // Dispose destroys the window after the loop exits.
                 return 0;
 
             case Win32.WM_DESTROY:
@@ -126,7 +126,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 return 0;
 
             case Win32.WM_ERASEBKGND:
-                return 1;         // фон целиком рисует OpenGL
+                return 1;         // OpenGL paints the background.
 
             case Win32.WM_SIZE:
                 IsMinimized = wParam == Win32.SIZE_MINIMIZED;
@@ -138,7 +138,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 return 0;
 
             case Win32.WM_DPICHANGED:
-                // Монитор с другим масштабом: система предлагает новый прямоугольник окна.
+                // Use the suggested window bounds when the monitor scale changes.
                 PixelScale = (float)Win32.HiWord(wParam) / Win32.USER_DEFAULT_DPI;
                 var suggested = *(Win32.RECT*)lParam;
                 Win32.SetWindowPos(hwnd, 0, suggested.Left, suggested.Top, suggested.Width, suggested.Height,
@@ -146,14 +146,14 @@ internal sealed unsafe class MainWindow : IDisposable
                 return 0;
 
             case Win32.WM_LBUTTONDOWN:
-                // Захват мыши: отпускание кнопки за пределами окна тоже придёт сюда.
+                // Capture ensures button releases outside the window reach this handler.
                 IsDragging = true;
                 (_lastX, _lastY) = (Win32.LoWord(lParam), Win32.HiWord(lParam));
                 Win32.SetCapture(hwnd);
                 return 0;
 
             case Win32.WM_LBUTTONUP:
-                Win32.ReleaseCapture();   // IsDragging сбросит WM_CAPTURECHANGED
+                Win32.ReleaseCapture();   // WM_CAPTURECHANGED resets IsDragging.
                 return 0;
 
             case Win32.WM_CAPTURECHANGED:
@@ -174,7 +174,7 @@ internal sealed unsafe class MainWindow : IDisposable
                 return 0;
 
             case Win32.WM_KEYDOWN:
-                // Бит 30 lParam: клавиша уже была нажата (автоповтор).
+                // Bit 30 of lParam indicates that the key was already down.
                 KeyDown?.Invoke((int)wParam, (lParam & (1 << 30)) != 0);
                 return 0;
         }

@@ -1,7 +1,7 @@
 namespace StrangeAttractors;
 
-// OpenGL 3.3 Core контекст на окне через WGL. Временный legacy-контекст
-// создаётся только чтобы добраться до wglCreateContextAttribsARB.
+// Create an OpenGL 3.3 core context through WGL. A temporary legacy
+// context provides access to wglCreateContextAttribsARB.
 internal sealed unsafe class WglContext : IDisposable
 {
     private readonly nint _hwnd;
@@ -13,9 +13,22 @@ internal sealed unsafe class WglContext : IDisposable
         _hwnd = hwnd;
         _hdc = Win32.GetDC(hwnd);
         if (_hdc == 0)
-            throw new InvalidOperationException("GetDC вернул NULL.");
+            throw new InvalidOperationException("GetDC returned NULL.");
 
-        // Глубина и трафарет не нужны: точки копятся аддитивно без depth-теста.
+        try
+        {
+            Initialize();
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    private void Initialize()
+    {
+        // Additive points use neither a depth test nor a stencil buffer.
         var pfd = new Win32.PIXELFORMATDESCRIPTOR
         {
             nSize = (ushort)sizeof(Win32.PIXELFORMATDESCRIPTOR),
@@ -27,13 +40,15 @@ internal sealed unsafe class WglContext : IDisposable
         };
         int format = Win32.ChoosePixelFormat(_hdc, pfd);
         if (format == 0 || !Win32.SetPixelFormat(_hdc, format, pfd))
-            throw new InvalidOperationException("Не удалось выбрать формат пикселей OpenGL.");
+            throw new InvalidOperationException("Could not set the OpenGL pixel format.");
 
         nint legacy = Win32.wglCreateContext(_hdc);
-        if (legacy == 0 || !Win32.wglMakeCurrent(_hdc, legacy))
-            throw new InvalidOperationException("Не удалось создать контекст OpenGL.");
+        if (legacy == 0)
+            throw new InvalidOperationException("Could not initialize the legacy OpenGL context.");
         try
         {
+            if (!Win32.wglMakeCurrent(_hdc, legacy))
+                throw new InvalidOperationException("Could not activate the legacy OpenGL context.");
             _context = Gl.CreateCoreContext(_hdc);
         }
         finally
@@ -43,7 +58,7 @@ internal sealed unsafe class WglContext : IDisposable
         }
 
         if (!Win32.wglMakeCurrent(_hdc, _context))
-            throw new InvalidOperationException("Не удалось активировать контекст OpenGL 3.3 Core.");
+            throw new InvalidOperationException("Could not activate the OpenGL 3.3 core context.");
         Gl.Load();
     }
 

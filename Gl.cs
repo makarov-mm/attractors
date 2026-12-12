@@ -4,10 +4,9 @@ using System.Text;
 
 namespace StrangeAttractors;
 
-// Загрузчик OpenGL 3.3 Core. Функции GL 1.1 экспортируются opengl32.dll
-// напрямую; всё новее — указатели функций из wglGetProcAddress (с откатом на
-// GetProcAddress). Вызов идёт через неуправляемые указатели функций C#
-// (delegate* unmanaged) — без делегатов и маршалинга.
+// OpenGL 3.3 Core loader. opengl32.dll exports the GL 1.1 functions.
+// Resolve newer functions through wglGetProcAddress, falling back to
+// GetProcAddress. Unmanaged C# function pointers avoid delegate marshaling.
 internal static unsafe partial class Gl
 {
     public const uint COLOR_BUFFER_BIT = 0x4000;
@@ -46,7 +45,7 @@ internal static unsafe partial class Gl
     public const int WGL_CONTEXT_PROFILE_MASK_ARB = 0x9126;
     public const int WGL_CONTEXT_CORE_PROFILE_BIT_ARB = 0x0001;
 
-    // --- GL 1.1: экспорт opengl32.dll ---
+    // GL 1.1 exports from opengl32.dll
     [LibraryImport("opengl32.dll", EntryPoint = "glClear")] public static partial void Clear(uint mask);
     [LibraryImport("opengl32.dll", EntryPoint = "glClearColor")] public static partial void ClearColor(float r, float g, float b, float a);
     [LibraryImport("opengl32.dll", EntryPoint = "glViewport")] public static partial void Viewport(int x, int y, int width, int height);
@@ -61,7 +60,7 @@ internal static unsafe partial class Gl
     [LibraryImport("opengl32.dll", EntryPoint = "glGenTextures")] private static partial void GenTextures(int n, uint* textures);
     [LibraryImport("opengl32.dll", EntryPoint = "glDeleteTextures")] private static partial void DeleteTextures(int n, uint* textures);
 
-    // --- GL 2.0+ и расширения WGL: указатели, заполняются в Load() ---
+    // GL 2.0+ and WGL extension entry points resolved by Load()
     private static delegate* unmanaged[Stdcall]<int, uint*, void> s_genBuffers;
     private static delegate* unmanaged[Stdcall]<int, uint*, void> s_deleteBuffers;
     private static delegate* unmanaged[Stdcall]<uint, uint, void> s_bindBuffer;
@@ -104,8 +103,8 @@ internal static unsafe partial class Gl
 
     private static nint s_opengl32;
 
-    // Адрес функции GL. wglGetProcAddress у части драйверов возвращает
-    // 1, 2, 3 или -1 вместо нуля; такие значения тоже считаются промахом.
+    // Some drivers return 1, 2, 3 or -1 when wglGetProcAddress fails.
+    // Treat those values like a null pointer.
     private static nint Resolve(string name)
     {
         nint p = Win32.wglGetProcAddress(name);
@@ -121,16 +120,16 @@ internal static unsafe partial class Gl
     private static void* Require(string name)
     {
         nint p = Resolve(name);
-        return p != 0 ? (void*)p : throw new InvalidOperationException($"Не найдена функция OpenGL: {name}");
+        return p != 0 ? (void*)p : throw new InvalidOperationException($"OpenGL function unavailable: {name}");
     }
 
-    // Core-контекст 3.3 поверх временного legacy-контекста, который должен
-    // быть текущим: только через него доступна wglCreateContextAttribsARB.
+    // The temporary legacy context must be current to resolve
+    // wglCreateContextAttribsARB and create the 3.3 core context.
     public static nint CreateCoreContext(nint hdc)
     {
         var create = (delegate* unmanaged[Stdcall]<nint, nint, int*, nint>)Resolve("wglCreateContextAttribsARB");
         if (create == null)
-            throw new InvalidOperationException("Драйвер не поддерживает wglCreateContextAttribsARB (нужен OpenGL 3.3).");
+            throw new InvalidOperationException("The driver does not support wglCreateContextAttribsARB (OpenGL 3.3 required).");
 
         int* attribs = stackalloc int[]
         {
@@ -140,10 +139,10 @@ internal static unsafe partial class Gl
             0,
         };
         nint context = create(hdc, 0, attribs);
-        return context != 0 ? context : throw new InvalidOperationException("Не удалось создать контекст OpenGL 3.3 Core.");
+        return context != 0 ? context : throw new InvalidOperationException("Could not create an OpenGL 3.3 core context.");
     }
 
-    // Вызывать при текущем core-контексте.
+    // Call with the core context current.
     public static void Load()
     {
         s_genBuffers = (delegate* unmanaged[Stdcall]<int, uint*, void>)Require("glGenBuffers");
@@ -184,16 +183,16 @@ internal static unsafe partial class Gl
         s_bindFramebuffer = (delegate* unmanaged[Stdcall]<uint, uint, void>)Require("glBindFramebuffer");
         s_framebufferTexture2D = (delegate* unmanaged[Stdcall]<uint, uint, uint, uint, int, void>)Require("glFramebufferTexture2D");
         s_checkFramebufferStatus = (delegate* unmanaged[Stdcall]<uint, uint>)Require("glCheckFramebufferStatus");
-        // Необязательное расширение: без него просто нет управления vsync.
+        // Swap interval control is optional.
         s_swapIntervalEXT = (delegate* unmanaged[Stdcall]<int, int>)Resolve("wglSwapIntervalEXT");
     }
 
-    // --- управляемые обёртки ---
+    // Managed wrappers
 
     public static uint GenBuffer() { uint id; s_genBuffers(1, &id); return id; }
     public static void DeleteBuffer(uint id) => s_deleteBuffers(1, &id);
     public static void BindBuffer(uint target, uint buffer) => s_bindBuffer(target, buffer);
-    // Выделяет память буфера без начальных данных.
+    // Allocate buffer storage without initial data.
     public static void BufferData(uint target, long bytes, uint usage) => s_bufferData(target, (nint)bytes, null, usage);
 
     public static uint GenVertexArray() { uint id; s_genVertexArrays(1, &id); return id; }
@@ -204,7 +203,7 @@ internal static unsafe partial class Gl
         s_vertexAttribPointer(index, size, type, normalized ? (byte)1 : (byte)0, stride, offset);
 
     public static uint GenTexture() { uint id; GenTextures(1, &id); return id; }
-    // Выделяет память текстуры без начальных данных.
+    // Allocate texture storage without initial data.
     public static void TexImage2D(uint target, int internalFormat, int width, int height, uint format, uint type) =>
         TexImage2D(target, 0, internalFormat, width, height, 0, format, type, null);
     public static void DeleteTexture(uint id) => DeleteTextures(1, &id);
@@ -224,8 +223,8 @@ internal static unsafe partial class Gl
     public static void Uniform1(int location, float value) => s_uniform1f(location, value);
     public static void UniformMatrix4(int location, in Matrix4x4 m)
     {
-        // Matrix4x4 хранится по строкам для вектора-строки; это та же раскладка,
-        // что column-major для вектора-столбца, поэтому транспонировать не нужно.
+        // The row-major storage of a row-vector Matrix4x4 already has the layout
+        // OpenGL needs for a column-vector transform.
         fixed (Matrix4x4* p = &m)
             s_uniformMatrix4fv(location, 1, 0, (float*)p);
     }
@@ -247,12 +246,22 @@ internal static unsafe partial class Gl
             s_swapIntervalEXT(interval);
     }
 
-    // Сборка программы из вершинного и фрагментного шейдеров. Если задан
-    // feedbackVarying, он регистрируется для transform feedback до линковки.
+    // Link the vertex and fragment shaders. Register the optional transform
+    // feedback varying before linking.
     public static uint BuildProgram(string vertexSource, string fragmentSource, string? feedbackVarying = null)
     {
         uint vs = CompileShader(VERTEX_SHADER, vertexSource);
-        uint fs = CompileShader(FRAGMENT_SHADER, fragmentSource);
+        uint fs;
+        try
+        {
+            fs = CompileShader(FRAGMENT_SHADER, fragmentSource);
+        }
+        catch
+        {
+            s_deleteShader(vs);
+            throw;
+        }
+
         uint program = s_createProgram();
         s_attachShader(program, vs);
         s_attachShader(program, fs);
@@ -279,7 +288,7 @@ internal static unsafe partial class Gl
         {
             string log = InfoLog(program, s_getProgramiv, s_getProgramInfoLog);
             s_deleteProgram(program);
-            throw new InvalidOperationException($"Ошибка линковки программы:\n{log}");
+            throw new InvalidOperationException($"Program link failed:\n{log}");
         }
         return program;
     }
@@ -302,7 +311,7 @@ internal static unsafe partial class Gl
         {
             string log = InfoLog(shader, s_getShaderiv, s_getShaderInfoLog);
             s_deleteShader(shader);
-            throw new InvalidOperationException($"Ошибка компиляции шейдера:\n{log}");
+            throw new InvalidOperationException($"Shader compilation failed:\n{log}");
         }
         return shader;
     }
@@ -314,7 +323,7 @@ internal static unsafe partial class Gl
         int length;
         getParameter(id, INFO_LOG_LENGTH, &length);
         if (length <= 1)
-            return "(пустой лог)";
+            return "(empty log)";
         byte[] log = new byte[length];
         int written;
         fixed (byte* p = log)

@@ -1,12 +1,12 @@
 namespace StrangeAttractors;
 
-// Облако частиц целиком на GPU. Программа интегрирования читает частицы из
-// одного буфера и пишет в другой через transform feedback; буферы
-// пинг-понгуются, CPU к позициям не прикасается. Засев облака — тот же
-// проход с флагом uReseed, поэтому стартовые данные тоже не грузятся с CPU.
+// Transform feedback integrates particles entirely on the GPU.
+// Each pass reads from one buffer and writes to the other, then swaps them.
+// The same pass seeds the cloud when uReseed is set, avoiding an initial
+// upload of particle positions.
 internal sealed class ParticleSystem : IDisposable
 {
-    private const int FloatsPerParticle = 4;   // xyz — позиция, w — скорость
+    private const int FloatsPerParticle = 4;   // xyz = position, w = speed
 
     private readonly uint[] _buffers = new uint[2];
     private readonly uint[] _vaos = new uint[2];
@@ -14,8 +14,7 @@ internal sealed class ParticleSystem : IDisposable
     private int _src;
     private uint _seed;
 
-    // Своя программа на каждый аттрактор (уравнения вшиты в шейдер) и
-    // положения её двух униформ.
+    // Each attractor has its own compiled equations and cached uniform locations.
     private readonly record struct UpdateProgram(uint Id, int Seed, int Reseed);
 
     public ParticleSystem(int count, IReadOnlyList<Attractor> attractors)
@@ -38,13 +37,13 @@ internal sealed class ParticleSystem : IDisposable
 
     public int Count { get; }
 
-    // VAO с актуальным состоянием частиц (для отрисовки).
+    // VAO containing the current particle state.
     public uint CurrentVao => _vaos[_src];
 
-    // Рассыпает все частицы заново в кубе вокруг центра системы.
+    // Redistribute particles inside a cube around the system center.
     public void Reseed(int attractor) => Run(attractor, reseed: true);
 
-    // Один шаг RK4 для всех частиц.
+    // Advance every particle by one RK4 step.
     public void Step(int attractor) => Run(attractor, reseed: false);
 
     private void Run(int attractor, bool reseed)

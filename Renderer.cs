@@ -2,9 +2,9 @@ using System.Numerics;
 
 namespace StrangeAttractors;
 
-// Двухпроходный рендер: точки копятся аддитивно во float-буфер (RGBA16F),
-// затем полноэкранный проход делает экспозицию, ACES и гамму. Без этого
-// миллион аддитивных точек пересвечивает картинку в плоский белый.
+// Accumulate points additively in an RGBA16F buffer. A full-screen pass
+// applies exposure, ACES and gamma to retain color in bright regions
+// where many particles overlap.
 internal sealed class Renderer : IDisposable
 {
     private readonly uint _points;
@@ -29,7 +29,7 @@ internal sealed class Renderer : IDisposable
         _uExposure = Gl.GetUniformLocation(_tonemap, "uExposure");
 
         Gl.UseProgram(_tonemap);
-        Gl.Uniform1(Gl.GetUniformLocation(_tonemap, "uHdr"), 0);   // текстурный блок 0
+        Gl.Uniform1(Gl.GetUniformLocation(_tonemap, "uHdr"), 0);   // Texture unit 0
         Gl.UseProgram(0);
 
         Gl.Enable(Gl.PROGRAM_POINT_SIZE);
@@ -41,13 +41,13 @@ internal sealed class Renderer : IDisposable
     public float Intensity { get; set; } = 0.10f;
     public float Exposure { get; set; } = 0.45f;
 
-    // Полный кадр: частицы в HDR-буфер, затем тон-маппинг на экран.
+    // Render the particles into HDR, then tone-map to the screen.
     public void Draw(ParticleSystem particles, in Matrix4x4 viewProjection, float speedScale,
                      int width, int height, float pixelScale)
     {
         EnsureTarget(width, height);
 
-        // Проход 1: аддитивное накопление точек в float-буфер.
+        // Accumulate particle contributions in the floating-point buffer.
         Gl.BindFramebuffer(Gl.FRAMEBUFFER, _fbo);
         Gl.Viewport(0, 0, width, height);
         Gl.Clear(Gl.COLOR_BUFFER_BIT);
@@ -64,8 +64,8 @@ internal sealed class Renderer : IDisposable
         Gl.DrawArrays(Gl.POINTS, 0, particles.Count);
         Gl.Disable(Gl.BLEND);
 
-        // Проход 2: тон-маппинг на экран. Треугольник закрывает весь кадр,
-        // поэтому очищать экран не нужно.
+        // The tone-mapping triangle covers the entire frame,
+        // so the default framebuffer needs no clear.
         Gl.BindFramebuffer(Gl.FRAMEBUFFER, 0);
         Gl.UseProgram(_tonemap);
         Gl.Uniform1(_uExposure, Exposure);
@@ -76,7 +76,7 @@ internal sealed class Renderer : IDisposable
         Gl.BindVertexArray(0);
     }
 
-    // Создаёт или пересоздаёт HDR-текстуру под размер окна.
+    // Size the HDR texture to the window.
     private void EnsureTarget(int width, int height)
     {
         if (_fbo != 0 && width == _width && height == _height)
@@ -99,7 +99,7 @@ internal sealed class Renderer : IDisposable
         uint status = Gl.CheckFramebufferStatus(Gl.FRAMEBUFFER);
         Gl.BindFramebuffer(Gl.FRAMEBUFFER, 0);
         if (status != Gl.FRAMEBUFFER_COMPLETE)
-            throw new InvalidOperationException($"HDR-буфер {width}x{height} неполный (0x{status:X}).");
+            throw new InvalidOperationException($"Incomplete {width}x{height} HDR framebuffer (0x{status:X}).");
 
         (_width, _height) = (width, height);
     }

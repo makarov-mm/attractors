@@ -2,11 +2,11 @@ using System.Diagnostics;
 
 namespace StrangeAttractors;
 
-// Логика приложения: выбор аттрактора, камера, управление, главный цикл.
+// Attractor selection, camera controls and the main rendering loop.
 internal sealed class Visualizer
 {
-    private const int StepsPerFrame = 2;          // подшагов RK4 на кадр
-    private const float AutoRotateSpeed = 0.21f;  // рад/с (как прежние 0.0035 рад/кадр при 60 Гц)
+    private const int StepsPerFrame = 2;          // RK4 substeps per frame
+    private const float AutoRotateSpeed = 0.21f;  // Radians per second (0.0035 per frame at 60 Hz)
 
     private readonly MainWindow _window;
     private readonly WglContext _context;
@@ -40,12 +40,12 @@ internal sealed class Visualizer
                 break;
             if (_window.IsMinimized)
             {
-                MainWindow.WaitForMessage();   // свёрнуто — не крутим цикл впустую
+                MainWindow.WaitForMessage();   // Sleep while minimized.
                 continue;
             }
 
             var now = clock.Elapsed;
-            float dt = (float)Math.Min((now - last).TotalSeconds, 0.1);   // без скачка после паузы
+            float dt = (float)Math.Min((now - last).TotalSeconds, 0.1);   // Limit the jump after a pause.
             last = now;
 
             if (!_paused)
@@ -64,7 +64,7 @@ internal sealed class Visualizer
         var a = Current;
         float aspect = (float)_window.ClientWidth / _window.ClientHeight;
         var viewProjection = _camera.ViewProjection(aspect, near: a.ViewRadius * 0.02f, far: a.ViewRadius * 40f);
-        // Шкала скорости для палитры — под характерный размер системы.
+        // Scale the speed palette to the size of the system.
         float speedScale = 1f / (a.ViewRadius * 0.6f);
         _renderer.Draw(_particles, viewProjection, speedScale, _window.ClientWidth, _window.ClientHeight, _window.PixelScale);
         _context.SwapBuffers();
@@ -84,7 +84,7 @@ internal sealed class Visualizer
 
     private void OnKey(int key, bool repeat)
     {
-        // Экспозиция меняется плавно при удержании клавиши.
+        // Allow key repeats for continuous exposure adjustment.
         switch (key)
         {
             case Win32.VK_OEM_PLUS or Win32.VK_ADD:
@@ -95,7 +95,7 @@ internal sealed class Visualizer
                 return;
         }
 
-        // Остальное — переключатели: автоповтор их не дёргает.
+        // Ignore key repeats for toggles.
         if (repeat)
             return;
         switch (key)

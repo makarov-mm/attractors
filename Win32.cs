@@ -2,11 +2,11 @@ using System.Runtime.InteropServices;
 
 namespace StrangeAttractors;
 
-// Тонкая обёртка над Win32/GDI/WGL. Никаких WinForms — окно создаём вручную.
-// Все функции объявлены явно в W-варианте: смешивание A и W (например,
-// RegisterClassExW + DefWindowProcA) превращает заголовок окна в одну букву.
-// Структуры blittable, а маршалинг генерируется на этапе компиляции
-// (LibraryImport), поэтому приложение совместимо с Native AOT.
+// Native Win32, GDI and WGL bindings for window creation and rendering.
+// Use the Unicode (W) functions consistently. Mixing RegisterClassExW
+// with DefWindowProcA truncates the window title to one character.
+// Blittable structures and compile-time LibraryImport marshaling keep
+// these bindings compatible with Native AOT.
 internal static unsafe partial class Win32
 {
     public const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
@@ -33,7 +33,7 @@ internal static unsafe partial class Win32
     public const int IDC_ARROW = 32512;
     public const int USER_DEFAULT_DPI = 96;
 
-    // Виртуальные коды клавиш.
+    // Virtual key codes.
     public const int VK_BACK = 0x08;
     public const int VK_ESCAPE = 0x1B;
     public const int VK_SPACE = 0x20;
@@ -209,7 +209,7 @@ internal static unsafe partial class Win32
     [LibraryImport("opengl32.dll", StringMarshalling = StringMarshalling.Utf8)]
     public static partial nint wglGetProcAddress(string name);
 
-    // Распаковка значений из lParam/wParam (знаковые, как GET_X_LPARAM).
+    // Unpack signed coordinates from lParam or wParam, as in GET_X_LPARAM.
     public static int LoWord(nint value) => (short)(value & 0xFFFF);
     public static int HiWord(nint value) => (short)((value >> 16) & 0xFFFF);
 }

@@ -2,22 +2,22 @@ using System.Numerics;
 
 namespace StrangeAttractors;
 
-// Описание одного аттрактора: уравнения и параметры живут рядом.
-// Derivative — тело GLSL-функции vec3 deriv(vec3 p), где уже объявлены
-// x, y, z; из него собирается отдельная программа интегрирования для
-// каждой системы (см. Shaders.Update).
+// Each attractor defines its equations and parameters together.
+// Derivative is the body of the GLSL function vec3 deriv(vec3 p).
+// Shaders.Update declares x, y and z and compiles a separate integrator
+// for each system.
 internal sealed record Attractor(
     string Name,
-    float Dt,           // шаг интегрирования RK4
-    float MaxR,         // частица дальше MaxR от центра перерождается
-    float SeedScale,    // размер стартового облака
-    Vector3 Center,     // центр системы: цель камеры и центр облака
-    float ViewRadius,   // характерный радиус: зум, клиппинг, шкала цвета
+    float Dt,           // RK4 time step
+    float MaxR,         // Respawn particles beyond this distance from the center.
+    float SeedScale,    // Initial cloud size
+    Vector3 Center,     // Camera target and center of the initial cloud
+    float ViewRadius,   // Reference radius for zoom, clipping and color
     string Derivative);
 
 internal static class Attractors
 {
-    // Параметры систем — канонические значения из литературы.
+    // Canonical parameter values from the literature.
     public static readonly Attractor[] All =
     [
         new("Lorenz", Dt: 0.0050f, MaxR: 200f, SeedScale: 30f, Center: new(0, 0, 25f), ViewRadius: 38f,

@@ -3,19 +3,19 @@ using System.Numerics;
 
 namespace StrangeAttractors;
 
-// Все шейдеры в одном месте.
+// GLSL sources for integration and rendering.
 internal static class Shaders
 {
-    // Программа интегрирования для конкретного аттрактора. Работает при
-    // включённом RASTERIZER_DISCARD: читает частицу, делает шаг RK4 и пишет
-    // результат через transform feedback (w = модуль скорости, для цвета).
-    // Параметры системы вшиты константами, правая часть ОДУ — функцией deriv.
+    // Build an integrator for one attractor. With rasterization disabled,
+    // advance each particle by one RK4 step and write it via transform feedback.
+    // The w component stores speed for coloring. System parameters are constants
+    // and deriv supplies the right-hand side of the ODE.
     public static string Update(Attractor a) => $$"""
         #version 330 core
-        layout(location = 0) in vec4 inData;   // xyz — позиция, w — скорость (на входе не нужна)
+        layout(location = 0) in vec4 inData;   // xyz = position, w = speed (unused on input)
 
-        uniform uint uSeed;     // меняется каждый шаг: развязывает случайные перерождения
-        uniform bool uReseed;   // true — игнорировать вход и рассыпать частицы заново
+        uniform uint uSeed;     // Vary the seed each step to decorrelate respawns.
+        uniform bool uReseed;   // Ignore the input and reseed every particle.
 
         out vec4 vOut;          // transform feedback varying
 
@@ -31,7 +31,7 @@ internal static class Shaders
         {{Indent(a.Derivative, "    ")}}
         }
 
-        // PCG-хеш: дешёвый и без заметных корреляций между соседними id.
+        // PCG hash decorrelates neighboring particle IDs.
         uint pcg(uint v)
         {
             uint state = v * 747796405u + 2891336453u;
@@ -39,7 +39,7 @@ internal static class Shaders
             return (word >> 22u) ^ word;
         }
 
-        // Случайная точка в кубе SEED_SCALE вокруг центра системы.
+        // Sample a point inside the seed cube around the system center.
         vec3 spawn()
         {
             uint h = pcg(uint(gl_VertexID) ^ pcg(uSeed));
@@ -59,7 +59,7 @@ internal static class Shaders
             if (uReseed) {
                 np = spawn();
             } else {
-                // Классический Рунге-Кутта 4-го порядка.
+                // Classical fourth-order Runge-Kutta step.
                 vec3 k1 = deriv(p);
                 vec3 k2 = deriv(p + 0.5 * DT * k1);
                 vec3 k3 = deriv(p + 0.5 * DT * k2);
@@ -67,7 +67,7 @@ internal static class Shaders
                 np = p + (DT / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
                 speed = length(np - p) / DT;
 
-                // Улетела, разошлась в бесконечность или NaN — перерождаем.
+                // Respawn particles that escape or become non-finite.
                 if (any(isnan(np)) || any(isinf(np)) || distance(np, CENTER) >= MAX_R) {
                     np = spawn();
                     speed = 0.0;
@@ -75,27 +75,27 @@ internal static class Shaders
             }
 
             vOut = vec4(np, speed);
-            gl_Position = vec4(0.0);   // не используется: растеризация выключена
+            gl_Position = vec4(0.0);   // Unused with rasterization disabled.
         }
         """;
 
-    // Фрагментный шейдер программы интегрирования: при RASTERIZER_DISCARD
-    // не выполняется, но некоторые драйверы требуют его при линковке.
+    // Some drivers require a fragment shader to link even though
+    // RASTERIZER_DISCARD prevents it from running.
     public const string UpdateFs = """
         #version 330 core
         out vec4 frag;
         void main() { frag = vec4(0.0); }
         """;
 
-    // Рендер: точка-спрайт, размер с учётом расстояния, цвет от скорости.
+    // Scale point sprites by distance and color them by speed.
     public const string RenderVs = """
         #version 330 core
-        layout(location = 0) in vec4 inData;   // xyz — позиция, w — скорость
+        layout(location = 0) in vec4 inData;   // xyz = position, w = speed
 
         uniform mat4  uMVP;
-        uniform float uPointSize;    // размер в пикселях на единичной глубине
-        uniform float uPixelScale;   // DPI / 96: на HiDPI точки крупнее в пикселях
-        uniform float uSpeedScale;   // 1 / характерная скорость системы
+        uniform float uPointSize;    // Size in pixels at unit depth
+        uniform float uPixelScale;   // DPI / 96, for larger point sprites on high-DPI displays
+        uniform float uSpeedScale;   // Reciprocal of the characteristic speed
 
         out float vT;
 
@@ -115,7 +115,7 @@ internal static class Shaders
 
         uniform float uIntensity;
 
-        // Палитра холодный -> горячий по скорости.
+        // Map speed to a cool-to-warm palette.
         vec3 palette(float t)
         {
             const vec3 c0 = vec3(0.10, 0.20, 0.70);
@@ -133,13 +133,13 @@ internal static class Shaders
             float r2 = dot(d, d);
             if (r2 > 1.0) discard;
             float a = 1.0 - r2;
-            // Мягкое гало; линейный HDR копится аддитивно (ONE, ONE),
-            // тон-маппинг — отдельным проходом.
+            // Accumulate the soft halo in linear HDR with additive blending (ONE, ONE).
+            // A separate pass applies tone mapping.
             frag = vec4(palette(vT) * (a * a * uIntensity), 1.0);
         }
         """;
 
-    // Полноэкранный треугольник из gl_VertexID (VBO не нужен).
+    // Build a full-screen triangle from gl_VertexID without a VBO.
     public const string FullscreenVs = """
         #version 330 core
         out vec2 vUv;
@@ -151,9 +151,8 @@ internal static class Shaders
         }
         """;
 
-    // Тон-маппинг: экспозиция, ACES filmic (аппроксимация Narkowicz) и гамма.
-    // ACES мягко сворачивает пересветы и сохраняет цвет в плотных областях
-    // вместо плоского белого.
+    // Apply exposure, the Narkowicz approximation to ACES filmic, and gamma.
+    // The highlight roll-off preserves color where particles overlap.
     public const string TonemapFs = """
         #version 330 core
         in vec2 vUv;
@@ -171,7 +170,7 @@ internal static class Shaders
         void main()
         {
             vec3 col = aces(texture(uHdr, vUv).rgb * uExposure);
-            frag = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);   // в sRGB
+            frag = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);   // Convert to display gamma.
         }
         """;
 
